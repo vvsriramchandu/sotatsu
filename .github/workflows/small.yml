@@ -1,0 +1,16 @@
+name: Get small APK
+on: workflow_dispatch
+permissions:
+  contents: write
+  actions: read
+jobs:
+  get:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - run: |
+          ID=$(gh run list --workflow panel.yml --status success --limit 1 --json databaseId -q '.[0].databaseId')
+          gh run download "$ID" -n apk -D out
+          gh release upload panel out/*arm64-v8a*.apk --clobber
