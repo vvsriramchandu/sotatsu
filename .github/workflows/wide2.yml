@@ -1,0 +1,82 @@
+name: Zoom wide panels 2
+on: workflow_dispatch
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: panel-reading
+      - name: Repair the damaged library and model
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download panel --pattern 'mihon-panel-by-panel.zip' --dir /tmp/dl
+          unzip -q /tmp/dl/mihon-panel-by-panel.zip -d /tmp/src
+          printf '\n# Keep these files byte for byte\n*.aar binary\n*.onnx binary\n' >> .gitattributes
+          cp /tmp/src/mihon-main/app/libs/*.aar app/libs/
+          cp /tmp/src/mihon-main/app/src/main/assets/panels/*.onnx app/src/main/assets/panels/
+      - name: Change the code
+        shell: python
+        run: |
+          import pathlib
+          R = 'app/src/main/java/eu/kanade/tachiyomi/ui/reader/viewer/'
+          def sub(f, old, new):
+              p = pathlib.Path(R + f)
+              s = p.read_text()
+              assert s.count(old) == 1, (f, old)
+              p.write_text(s.replace(old, new))
+
+          V = 'ReaderPageImageView.kt'
+          sub(V, '    /** Zooms by [factor],', '''    /** Splits each wide, short panel into two closer views, in reading order. */
+              fun splitWidePanels(panels: List<RectF>, rtl: Boolean): List<RectF> {
+                  val view = pageView as? SubsamplingScaleImageView ?: return panels
+                  if (!view.isReady) return panels
+
+                  return panels.flatMap { panel ->
+                      val width = panel.width() * view.sWidth
+                      val height = panel.height() * view.sHeight
+                      val wide = panel.width() >= 0.6f &&
+                          width >= height * 1.5f &&
+                          view.height / height >= view.width / width * WIDE_PANEL_ZOOM
+                      if (wide) {
+                          val part = panel.width() / WIDE_PANEL_ZOOM
+                          val left = RectF(panel.left, panel.top, panel.left + part, panel.bottom)
+                          val right = RectF(panel.right - part, panel.top, panel.right, panel.bottom)
+                          if (rtl) listOf(right, left) else listOf(left, right)
+                      } else {
+                          listOf(panel)
+                      }
+                  }
+              }
+
+              /** Zooms by [factor],''')
+          sub(V, 'private const val PANEL_MARGIN = 0.95F', 'private const val PANEL_MARGIN = 0.95F\nprivate const val WIDE_PANEL_ZOOM = 1.7F')
+
+          H = 'pager/PagerPageHolder.kt'
+          sub(H, '''        val next = panelIndex + if (forward) 1 else -1
+                  if (next < -1 || next > panels.lastIndex) return false
+                  if (!showPanel(panels.getOrNull(next), PANEL_TRANSITION_MS)) return false''', '''        val steps = splitWidePanels(panels, viewer is R2LPagerViewer)
+                  val next = panelIndex + if (forward) 1 else -1
+                  if (next < -1 || next > steps.lastIndex) return false
+                  if (!showPanel(steps.getOrNull(next), PANEL_TRANSITION_MS)) return false''')
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880
+        with:
+          java-version-file: .github/.java-version
+          distribution: temurin
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb
+      - run: ./gradlew assembleDebug
+      - name: Save the code and publish the APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git config user.name "github-actions"
+          git config user.email "github-actions@users.noreply.github.com"
+          git add .gitattributes app/src/main/java
+          git add -f app/libs app/src/main/assets
+          git commit -m "Zoom into wide panels and repair binary files"
+          git push origin panel-reading
+          cp app/build/outputs/apk/debug/*arm64-v8a*.apk wide-panels.apk
+          gh release upload panel wide-panels.apk --clobber
