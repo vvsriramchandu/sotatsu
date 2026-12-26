@@ -65,13 +65,23 @@ object PanelDetector {
         }
 
         val panels = if (spread) PanelOrder.mergeAcrossFold(found) else found
-        // No panel, or a single big one: a full page illustration
-        val single = panels.singleOrNull()
-        if (single != null && single.width() * single.height() >= 0.5f) {
-            emptyList()
+        // Art without boxes is read too: the whole page, or the large areas between panels
+        if (panels.isEmpty()) {
+            listOf(RectF(0f, 0f, 1f, 1f))
         } else {
-            PanelOrder.sort(panels, spread, rtl)
+            PanelOrder.sort(panels + gaps(panels), spread, rtl)
         }
+    }
+
+    private fun gaps(panels: List<RectF>): List<RectF> {
+        val found = mutableListOf<RectF>()
+        var covered = 0f
+        for (panel in panels.sortedBy { it.top }) {
+            if (panel.top - covered >= 0.25f) found += RectF(0f, covered, 1f, panel.top)
+            covered = maxOf(covered, panel.bottom)
+        }
+        if (1f - covered >= 0.25f) found += RectF(0f, covered, 1f, 1f)
+        return found
     }
 
     private fun run(context: Context, bitmap: Bitmap): List<RectF> {

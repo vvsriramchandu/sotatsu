@@ -62,8 +62,11 @@ class PagerPageHolder(
     /** Panels in reading order, empty until detected or for full page art. */
     private var panels: List<RectF> = emptyList()
 
-    /** The panel on screen, -1 for the whole page. */
+    /** The view on screen among [panelViews], -1 until the page is placed. */
     private var panelIndex = -1
+
+    /** Whether the page was reached going back, so that it is read from its end. */
+    private var arrivedBackward = false
 
     init {
         pageColorFilter = viewer.pageColorFilter
@@ -210,6 +213,7 @@ class PagerPageHolder(
         panelJob = scope.launch {
             try {
                 panels = PanelDetector.detect(context.applicationContext, image, viewer is R2LPagerViewer)
+                placePanel()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Throwable) {
@@ -219,22 +223,42 @@ class PagerPageHolder(
         }
     }
 
+    /** What is shown on this page, in order. Null is the whole page. */
+    private fun panelViews(): List<RectF?> {
+        if (panels.isEmpty()) return emptyList()
+        val steps = splitPanels(panels, viewer is R2LPagerViewer)
+        if (steps.isEmpty()) return emptyList()
+        val before: List<RectF?> = if (viewer.paged.page.panelFullBefore) listOf(null) else emptyList()
+        val after: List<RectF?> = if (viewer.paged.page.panelFullAfter) listOf(null) else emptyList()
+        return before + steps + after
+    }
+
+    private fun placePanel() {
+        if (panelIndex != -1) return
+        val views = panelViews()
+        if (views.isEmpty()) return
+        val index = if (arrivedBackward) views.lastIndex else 0
+        if (showPanel(views[index], 1)) panelIndex = index
+    }
+
     /**
      * Moves to the next or previous panel. Returns false when the page should turn instead.
      */
     fun stepPanel(forward: Boolean): Boolean {
-        if (panels.isEmpty()) return false
-        val steps = splitWidePanels(panels, viewer is R2LPagerViewer)
+        val views = panelViews()
+        if (panelIndex == -1 || views.isEmpty()) return false
         val next = panelIndex + if (forward) 1 else -1
-        if (next < -1 || next > steps.lastIndex) return false
-        if (!showPanel(steps.getOrNull(next), PANEL_TRANSITION_MS)) return false
+        if (next !in views.indices) return false
+        if (!showPanel(views[next], PANEL_TRANSITION_MS)) return false
         panelIndex = next
         return true
     }
 
     override fun onPageSelected(forward: Boolean) {
         super.onPageSelected(forward)
-        if (panelIndex != -1 && showPanel(null, 1)) panelIndex = -1
+        arrivedBackward = !forward
+        panelIndex = -1
+        placePanel()
     }
 
     /**
@@ -248,6 +272,7 @@ class PagerPageHolder(
     override fun onImageLoaded() {
         super.onImageLoaded()
         progressIndicator?.hide()
+        placePanel()
     }
 
     /**

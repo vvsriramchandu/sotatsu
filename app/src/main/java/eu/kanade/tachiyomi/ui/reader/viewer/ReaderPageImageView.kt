@@ -122,6 +122,8 @@ open class ReaderPageImageView @JvmOverloads constructor(
         onViewClicked?.invoke()
     }
 
+    private var isPanelZoomed = false
+
     /**
      * Animates to [panel], given in 0..1 image coordinates, or back to the whole page when null.
      * Returns false if the image can't be zoomed (not ready yet, or animated).
@@ -144,33 +146,55 @@ open class ReaderPageImageView @JvmOverloads constructor(
             center = PointF(panel.centerX() * view.sWidth, panel.centerY() * view.sHeight)
         }
 
+        val time = duration.getSystemScaledDuration()
+        isPanelZoomed = panel != null
+        if (panel != null) {
+            // Lets a panel at the edge of the page sit in the middle of the screen
+            view.setPanLimit(SubsamplingScaleImageView.PAN_LIMIT_CENTER)
+        } else {
+            view.postDelayed(
+                { if (!isPanelZoomed && view.isReady) view.setPanLimit(SubsamplingScaleImageView.PAN_LIMIT_INSIDE) },
+                time + 50L,
+            )
+        }
+
         view.animateScaleAndCenter(scale, center)
-            ?.withDuration(duration.getSystemScaledDuration().toLong())
+            ?.withDuration(time.toLong())
             ?.withEasing(EASE_IN_OUT_QUAD)
             ?.withInterruptible(true)
             ?.start()
         return true
     }
 
-    /** Splits each wide, short panel into two closer views, in reading order. */
-    fun splitWidePanels(panels: List<RectF>, rtl: Boolean): List<RectF> {
-        val view = pageView as? SubsamplingScaleImageView ?: return panels
-        if (!view.isReady) return panels
+    /** Splits large and wide areas into closer views, in reading order. */
+    fun splitPanels(panels: List<RectF>, rtl: Boolean): List<RectF> {
+        val view = pageView as? SubsamplingScaleImageView ?: return emptyList()
+        if (!view.isReady) return emptyList()
 
         return panels.flatMap { panel ->
             val width = panel.width() * view.sWidth
             val height = panel.height() * view.sHeight
+            val large = panel.width() >= 0.6f && panel.height() >= 0.45f
             val wide = panel.width() >= 0.6f &&
                 width >= height * 1.5f &&
                 view.height / height >= view.width / width * WIDE_PANEL_ZOOM
-            if (wide) {
-                val part = panel.width() / WIDE_PANEL_ZOOM
-                val left = RectF(panel.left, panel.top, panel.left + part, panel.bottom)
-                val right = RectF(panel.right - part, panel.top, panel.right, panel.bottom)
-                if (rtl) listOf(right, left) else listOf(left, right)
-            } else {
-                listOf(panel)
+            when {
+                // Tall art is read in a zig zag, wider art from side to side
+                large -> grid(panel, rows = if (height > width * 1.1f) 2 else 1, part = LARGE_PANEL_PART, rtl = rtl)
+                wide -> grid(panel, rows = 1, part = 1f / WIDE_PANEL_ZOOM, rtl = rtl)
+                else -> listOf(panel)
             }
+        }
+    }
+
+    private fun grid(panel: RectF, rows: Int, part: Float, rtl: Boolean): List<RectF> {
+        val width = panel.width() * part
+        val height = if (rows == 1) panel.height() else panel.height() * part
+        return (0 until rows).flatMap { row ->
+            val top = if (row == 0) panel.top else panel.bottom - height
+            val left = RectF(panel.left, top, panel.left + width, top + height)
+            val right = RectF(panel.right - width, top, panel.right, top + height)
+            if (rtl) listOf(right, left) else listOf(left, right)
         }
     }
 
@@ -559,3 +583,4 @@ open class ReaderPageImageView @JvmOverloads constructor(
 private const val MAX_ZOOM_SCALE = 5F
 private const val PANEL_MARGIN = 0.95F
 private const val WIDE_PANEL_ZOOM = 1.7F
+private const val LARGE_PANEL_PART = 0.55F

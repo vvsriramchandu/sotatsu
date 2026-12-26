@@ -115,6 +115,16 @@ private fun ColumnScope.PagerViewerSettings(viewModel: ReaderSettingsViewModel) 
     )
 
     CheckboxItem(
+        label = stringResource(MR.strings.pref_panel_full_before),
+        pref = viewModel.preferences.panelFullBefore,
+    )
+
+    CheckboxItem(
+        label = stringResource(MR.strings.pref_panel_full_after),
+        pref = viewModel.preferences.panelFullAfter,
+    )
+
+    CheckboxItem(
         label = stringResource(MR.strings.pref_navigate_pan),
         pref = viewModel.preferences.navigateToPan,
     )

@@ -121,6 +121,8 @@ class ReaderSettingsViewModel(
         preferences.cropBorders,
         preferences.landscapeZoom,
         preferences.panelByPanel,
+        preferences.panelFullBefore,
+        preferences.panelFullAfter,
         preferences.navigateToPan,
         preferences.navigationModePager,
         preferences.pagerNavInverted,
@@ -132,6 +134,8 @@ class ReaderSettingsViewModel(
                 cropBorders = cropBorders.get(),
                 landscapeZoom = landscapeZoom.get(),
                 panelByPanel = panelByPanel.get(),
+                panelFullBefore = panelFullBefore.get(),
+                panelFullAfter = panelFullAfter.get(),
             ),
             navigateToPan = navigateToPan.get(),
             navigation = NavigationSettings(

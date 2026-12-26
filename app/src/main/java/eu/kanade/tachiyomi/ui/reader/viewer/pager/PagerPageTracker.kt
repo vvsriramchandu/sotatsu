@@ -67,18 +67,20 @@ class PagerPageTracker(
         val page = items.items.getOrNull(position)
         if (page != null && currentPage != page) {
             val allowPreload = checkAllowPreload(page as? ReaderPage)
+            val previous = currentPage
             val forward = when {
-                currentPage is ReaderPage && page is ReaderPage -> {
-                    // if both pages have the same number, it's a split page with an InsertPage
-                    if (page.number == (currentPage as ReaderPage).number) {
-                        // the InsertPage is always the second in the reading direction
-                        page is InsertPage
-                    } else {
-                        page.number > (currentPage as ReaderPage).number
+                previous is ReaderPage && page is ReaderPage -> {
+                    when {
+                        // A new chapter is entered at its first page going forward, at its last going back
+                        page.chapter != previous.chapter -> page.number == 1
+                        // if both pages have the same number, it's a split page with an InsertPage,
+                        // which is always the second in the reading direction
+                        page.number == previous.number -> page is InsertPage
+                        else -> page.number > previous.number
                     }
                 }
-                currentPage is ChapterTransition.Prev && page is ReaderPage ->
-                    false
+                previous is ChapterTransition && page is ReaderPage ->
+                    (previous is ChapterTransition.Next) == (page.chapter == previous.to)
                 else -> true
             }
             currentPage = page

@@ -265,6 +265,14 @@ data object SettingsReaderScreen : SearchableSettings {
                     title = stringResource(MR.strings.pref_panel_by_panel),
                 ),
                 Preference.PreferenceItem.SwitchPreference(
+                    preference = readerPreferences.panelFullBefore,
+                    title = stringResource(MR.strings.pref_panel_full_before),
+                ),
+                Preference.PreferenceItem.SwitchPreference(
+                    preference = readerPreferences.panelFullAfter,
+                    title = stringResource(MR.strings.pref_panel_full_after),
+                ),
+                Preference.PreferenceItem.SwitchPreference(
                     preference = readerPreferences.navigateToPan,
                     title = stringResource(MR.strings.pref_navigate_pan),
                     visible = navMode != 5,
