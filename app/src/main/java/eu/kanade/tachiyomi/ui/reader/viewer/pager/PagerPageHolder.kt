@@ -2,14 +2,17 @@ package eu.kanade.tachiyomi.ui.reader.viewer.pager
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.graphics.RectF
 import eu.kanade.tachiyomi.source.model.Page
 import eu.kanade.tachiyomi.ui.reader.model.ReaderPage
 import eu.kanade.tachiyomi.ui.reader.viewer.ReaderPageErrorView
 import eu.kanade.tachiyomi.ui.reader.viewer.ReaderPageImageView
 import eu.kanade.tachiyomi.ui.reader.viewer.ReaderProgressIndicator
+import eu.kanade.tachiyomi.ui.reader.viewer.panel.PanelDetector
 import eu.kanade.tachiyomi.ui.reader.viewer.processPagedImage
 import eu.kanade.tachiyomi.widget.ViewPagerAdapter
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.flow.collectLatest
@@ -54,6 +57,14 @@ class PagerPageHolder(
      */
     private var loadJob: Job? = null
 
+    private var panelJob: Job? = null
+
+    /** Panels in reading order, empty until detected or for full page art. */
+    private var panels: List<RectF> = emptyList()
+
+    /** The panel on screen, -1 for the whole page. */
+    private var panelIndex = -1
+
     init {
         pageColorFilter = viewer.pageColorFilter
         loadJob = scope.launch { loadPageAndProcessStatus() }
@@ -67,6 +78,8 @@ class PagerPageHolder(
         super.onDetachedFromWindow()
         loadJob?.cancel()
         loadJob = null
+        panelJob?.cancel()
+        panelJob = null
     }
 
     private fun initProgressIndicator() {
@@ -157,16 +170,26 @@ class PagerPageHolder(
                 }
                 Triple(source, isAnimated, background)
             }
+            // Copied before the image view consumes the source
+            val panelBytes = if (viewer.paged.page.panelByPanel && !isAnimated) {
+                withContext(Dispatchers.Default) { source.peek().readByteArray() }
+            } else {
+                null
+            }
             withContext(Dispatchers.Main) {
+                panels = emptyList()
+                panelIndex = -1
+                panelBytes?.let(::detectPanels)
                 setImage(
                     source,
                     isAnimated,
                     Config(
                         zoomDuration = viewer.general.doubleTapAnimDuration,
                         minimumScaleType = viewer.paged.page.imageScaleType.value,
-                        cropBorders = viewer.paged.page.cropBorders,
+                        // Cropping or auto zoom would shift the panel positions
+                        cropBorders = viewer.paged.page.cropBorders && panelBytes == null,
                         zoomStartPosition = viewer.imageZoomType,
-                        landscapeZoom = viewer.paged.page.landscapeZoom,
+                        landscapeZoom = viewer.paged.page.landscapeZoom && panelBytes == null,
                     ),
                 )
                 if (!isAnimated) {
@@ -180,6 +203,37 @@ class PagerPageHolder(
                 setError(e)
             }
         }
+    }
+
+    private fun detectPanels(image: ByteArray) {
+        panelJob?.cancel()
+        panelJob = scope.launch {
+            try {
+                panels = PanelDetector.detect(context.applicationContext, image, viewer is R2LPagerViewer)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                // Without panels the page simply turns as usual
+                logcat(LogPriority.ERROR, e)
+            }
+        }
+    }
+
+    /**
+     * Moves to the next or previous panel. Returns false when the page should turn instead.
+     */
+    fun stepPanel(forward: Boolean): Boolean {
+        if (panels.isEmpty()) return false
+        val next = panelIndex + if (forward) 1 else -1
+        if (next < -1 || next > panels.lastIndex) return false
+        if (!showPanel(panels.getOrNull(next), PANEL_TRANSITION_MS)) return false
+        panelIndex = next
+        return true
+    }
+
+    override fun onPageSelected(forward: Boolean) {
+        super.onPageSelected(forward)
+        if (panelIndex != -1 && showPanel(null, 1)) panelIndex = -1
     }
 
     /**
@@ -232,3 +286,5 @@ class PagerPageHolder(
         errorLayout = null
     }
 }
+
+private const val PANEL_TRANSITION_MS = 350

@@ -261,6 +261,10 @@ data object SettingsReaderScreen : SearchableSettings {
                     visible = imageScaleType == 1,
                 ),
                 Preference.PreferenceItem.SwitchPreference(
+                    preference = readerPreferences.panelByPanel,
+                    title = stringResource(MR.strings.pref_panel_by_panel),
+                ),
+                Preference.PreferenceItem.SwitchPreference(
                     preference = readerPreferences.navigateToPan,
                     title = stringResource(MR.strings.pref_navigate_pan),
                     visible = navMode != 5,

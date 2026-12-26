@@ -265,9 +265,11 @@ abstract class PagerViewer(val activity: ReaderActivity) : Viewer {
      * Moves to the page at the right.
      */
     private fun moveRight() {
+        val holder = (tracker.currentPage as? ReaderPage)?.let(::getPageHolder)
+        if (paged.page.panelByPanel && holder?.stepPanel(!isReversed) == true) return
+
         if (pager.currentItem != adapter.count - 1) {
-            val holder = (tracker.currentPage as? ReaderPage)?.let(::getPageHolder)
-            if (holder != null && paged.navigateToPan && holder.canPanRight()) {
+            if (holder != null && !paged.page.panelByPanel && paged.navigateToPan && holder.canPanRight()) {
                 holder.panRight()
             } else {
                 pager.setCurrentItem(pager.currentItem + 1, general.usePageTransitions)
@@ -279,9 +281,11 @@ abstract class PagerViewer(val activity: ReaderActivity) : Viewer {
      * Moves to the page at the left.
      */
     private fun moveLeft() {
+        val holder = (tracker.currentPage as? ReaderPage)?.let(::getPageHolder)
+        if (paged.page.panelByPanel && holder?.stepPanel(isReversed) == true) return
+
         if (pager.currentItem != 0) {
-            val holder = (tracker.currentPage as? ReaderPage)?.let(::getPageHolder)
-            if (holder != null && paged.navigateToPan && holder.canPanLeft()) {
+            if (holder != null && !paged.page.panelByPanel && paged.navigateToPan && holder.canPanLeft()) {
                 holder.panLeft()
             } else {
                 pager.setCurrentItem(pager.currentItem - 1, general.usePageTransitions)

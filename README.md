@@ -64,7 +64,11 @@ Thank you to all the people who have contributed!
 
 The developer(s) of this application does not have any affiliation with the content providers available, and this application hosts zero content.
 
-### License
+### Credits
+
+Panel-by-panel reading is ported from [Marelle](https://github.com/druidikstorm/Marelle) (Apache 2.0). Panel model: [forkger/manga-panel-rfdetr](https://huggingface.co/forkger/manga-panel-rfdetr), see `app/src/main/assets/panels/NOTICE`. Uses ONNX Runtime (MIT).
+
+## License
 
 <pre>
 Copyright © 2015 Javier Tomás

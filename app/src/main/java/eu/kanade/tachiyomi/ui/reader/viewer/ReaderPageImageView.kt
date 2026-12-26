@@ -122,6 +122,36 @@ open class ReaderPageImageView @JvmOverloads constructor(
         onViewClicked?.invoke()
     }
 
+    /**
+     * Animates to [panel], given in 0..1 image coordinates, or back to the whole page when null.
+     * Returns false if the image can't be zoomed (not ready yet, or animated).
+     */
+    fun showPanel(panel: RectF?, duration: Int): Boolean {
+        val view = pageView as? SubsamplingScaleImageView ?: return false
+        if (!view.isReady) return false
+
+        val scale: Float
+        val center: PointF
+        if (panel == null) {
+            scale = view.minScale
+            center = PointF(view.sWidth / 2f, view.sHeight / 2f)
+        } else {
+            val fit = minOf(
+                view.width / (panel.width() * view.sWidth),
+                view.height / (panel.height() * view.sHeight),
+            )
+            scale = (fit * PANEL_MARGIN).coerceIn(view.minScale, maxOf(view.minScale, view.maxScale))
+            center = PointF(panel.centerX() * view.sWidth, panel.centerY() * view.sHeight)
+        }
+
+        view.animateScaleAndCenter(scale, center)
+            ?.withDuration(duration.getSystemScaledDuration().toLong())
+            ?.withEasing(EASE_IN_OUT_QUAD)
+            ?.withInterruptible(true)
+            ?.start()
+        return true
+    }
+
     /** Zooms by [factor], keeping the image point at [x], [y] of this view in place. */
     fun zoomBy(factor: Float, x: Float, y: Float) {
         when (val view = pageView) {
@@ -505,3 +535,4 @@ open class ReaderPageImageView @JvmOverloads constructor(
 }
 
 private const val MAX_ZOOM_SCALE = 5F
+private const val PANEL_MARGIN = 0.95F

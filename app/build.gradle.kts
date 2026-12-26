@@ -234,6 +234,9 @@ dependencies {
 
     implementation(libs.androidx.interpolator)
 
+    // Panel detection, ported from Marelle
+    implementation(files("libs/onnxruntime-android-1.31.1.aar"))
+
     implementation(libs.androidx.paging.runtime)
     implementation(libs.androidx.paging.compose)
 
