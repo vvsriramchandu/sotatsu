@@ -152,6 +152,28 @@ open class ReaderPageImageView @JvmOverloads constructor(
         return true
     }
 
+    /** Splits each wide, short panel into two closer views, in reading order. */
+    fun splitWidePanels(panels: List<RectF>, rtl: Boolean): List<RectF> {
+        val view = pageView as? SubsamplingScaleImageView ?: return panels
+        if (!view.isReady) return panels
+
+        return panels.flatMap { panel ->
+            val width = panel.width() * view.sWidth
+            val height = panel.height() * view.sHeight
+            val wide = panel.width() >= 0.6f &&
+                width >= height * 1.5f &&
+                view.height / height >= view.width / width * WIDE_PANEL_ZOOM
+            if (wide) {
+                val part = panel.width() / WIDE_PANEL_ZOOM
+                val left = RectF(panel.left, panel.top, panel.left + part, panel.bottom)
+                val right = RectF(panel.right - part, panel.top, panel.right, panel.bottom)
+                if (rtl) listOf(right, left) else listOf(left, right)
+            } else {
+                listOf(panel)
+            }
+        }
+    }
+
     /** Zooms by [factor], keeping the image point at [x], [y] of this view in place. */
     fun zoomBy(factor: Float, x: Float, y: Float) {
         when (val view = pageView) {
@@ -536,3 +558,4 @@ open class ReaderPageImageView @JvmOverloads constructor(
 
 private const val MAX_ZOOM_SCALE = 5F
 private const val PANEL_MARGIN = 0.95F
+private const val WIDE_PANEL_ZOOM = 1.7F

@@ -22,3 +22,7 @@
 *.woff binary
 *.pyc binary
 *.swp binary
+
+# Keep these files byte for byte
+*.aar binary
+*.onnx binary

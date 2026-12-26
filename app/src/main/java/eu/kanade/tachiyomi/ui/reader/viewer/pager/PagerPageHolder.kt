@@ -224,9 +224,10 @@ class PagerPageHolder(
      */
     fun stepPanel(forward: Boolean): Boolean {
         if (panels.isEmpty()) return false
+        val steps = splitWidePanels(panels, viewer is R2LPagerViewer)
         val next = panelIndex + if (forward) 1 else -1
-        if (next < -1 || next > panels.lastIndex) return false
-        if (!showPanel(panels.getOrNull(next), PANEL_TRANSITION_MS)) return false
+        if (next < -1 || next > steps.lastIndex) return false
+        if (!showPanel(steps.getOrNull(next), PANEL_TRANSITION_MS)) return false
         panelIndex = next
         return true
     }
