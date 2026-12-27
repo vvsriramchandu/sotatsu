@@ -10,11 +10,14 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.RectF
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.exp
 
 /** Finds the comic panels of a page image. Panels are returned in 0..1 page coordinates. */
@@ -25,12 +28,32 @@ object PanelDetector {
     private const val MODEL = "panels-rfdetr-medium-576.onnx"
 
     // One page at a time, so the model's memory use stays bounded
-    private val dispatcher = Dispatchers.Default.limitedParallelism(1)
+    private val lock = Mutex()
+    private val waiting = ConcurrentHashMap.newKeySet<() -> Boolean>()
 
     private val environment by lazy { OrtEnvironment.getEnvironment() }
     private var session: OrtSession? = null
 
-    suspend fun detect(context: Context, image: ByteArray, rtl: Boolean): List<RectF> = withContext(dispatcher) {
+    suspend fun detect(context: Context, image: ByteArray, rtl: Boolean, isOnScreen: () -> Boolean): List<RectF> {
+        waiting.add(isOnScreen)
+        try {
+            while (true) {
+                lock.lock()
+                if (isOnScreen() || waiting.none { it() }) break
+                lock.unlock()
+                delay(50)
+            }
+            try {
+                return analyse(context, image, rtl)
+            } finally {
+                lock.unlock()
+            }
+        } finally {
+            waiting.remove(isOnScreen)
+        }
+    }
+
+    private suspend fun analyse(context: Context, image: ByteArray, rtl: Boolean): List<RectF> = withContext(Dispatchers.Default) {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeByteArray(image, 0, image.size, bounds)
         val width = bounds.outWidth

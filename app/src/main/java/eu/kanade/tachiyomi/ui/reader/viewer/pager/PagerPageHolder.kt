@@ -68,6 +68,9 @@ class PagerPageHolder(
     /** Whether the page was reached going back, so that it is read from its end. */
     private var arrivedBackward = false
 
+    private var detectionDone = false
+    private var tapWaiting = false
+
     init {
         pageColorFilter = viewer.pageColorFilter
         loadJob = scope.launch { loadPageAndProcessStatus() }
@@ -182,6 +185,7 @@ class PagerPageHolder(
             withContext(Dispatchers.Main) {
                 panels = emptyList()
                 panelIndex = -1
+                detectionDone = panelBytes == null
                 panelBytes?.let(::detectPanels)
                 setImage(
                     source,
@@ -212,12 +216,16 @@ class PagerPageHolder(
         panelJob?.cancel()
         panelJob = scope.launch {
             try {
-                panels = PanelDetector.detect(context.applicationContext, image, viewer is R2LPagerViewer)
+                panels = PanelDetector.detect(context.applicationContext, image, viewer is R2LPagerViewer) {
+                    viewer.isOnScreen(item)
+                }
+                detectionDone = true
                 placePanel()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Throwable) {
                 // Without panels the page simply turns as usual
+                detectionDone = true
                 logcat(LogPriority.ERROR, e)
             }
         }
@@ -238,7 +246,13 @@ class PagerPageHolder(
         val views = panelViews()
         if (views.isEmpty()) return
         val index = if (arrivedBackward) views.lastIndex else 0
-        if (showPanel(views[index], 1)) panelIndex = index
+        if (!showPanel(views[index], 1)) return
+        panelIndex = index
+        if (tapWaiting) {
+            tapWaiting = false
+            // Showing the first panel already answers the tap; from the whole page, move on once
+            if (views[index] == null) stepPanel(!arrivedBackward)
+        }
     }
 
     /**
@@ -246,7 +260,15 @@ class PagerPageHolder(
      */
     fun stepPanel(forward: Boolean): Boolean {
         val views = panelViews()
-        if (panelIndex == -1 || views.isEmpty()) return false
+        if (panelIndex == -1 || views.isEmpty()) {
+            // Still loading or looking for panels: wait here if the tap leads further into this page
+            val stillWorking = !detectionDone || (panels.isNotEmpty() && panelIndex == -1)
+            if (viewer.paged.page.panelByPanel && stillWorking && forward != arrivedBackward) {
+                tapWaiting = true
+                return true
+            }
+            return false
+        }
         val next = panelIndex + if (forward) 1 else -1
         if (next !in views.indices) return false
         if (!showPanel(views[next], PANEL_TRANSITION_MS)) return false
@@ -258,6 +280,7 @@ class PagerPageHolder(
         super.onPageSelected(forward)
         arrivedBackward = !forward
         panelIndex = -1
+        tapWaiting = false
         placePanel()
     }
 
@@ -265,6 +288,7 @@ class PagerPageHolder(
      * Called when the page has an error.
      */
     private fun setError(error: Throwable?) {
+        detectionDone = true
         progressIndicator?.hide()
         showErrorLayout(error)
     }
