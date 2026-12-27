@@ -179,7 +179,6 @@ open class ReaderPageImageView @JvmOverloads constructor(
                 width >= height * 1.5f &&
                 view.height / height >= view.width / width * WIDE_PANEL_ZOOM
             when {
-                panel is eu.kanade.tachiyomi.ui.reader.viewer.panel.TextBlock -> listOf(panel)
                 // Tall art is read in a zig zag, wider art from side to side
                 large -> grid(panel, rows = if (height > width * 1.1f) 2 else 1, part = LARGE_PANEL_PART, rtl = rtl)
                 wide -> grid(panel, rows = 1, part = 1f / WIDE_PANEL_ZOOM, rtl = rtl)
