@@ -1,0 +1,117 @@
+name: Publish Sotatsu
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '30 2 * * *'
+permissions:
+  contents: write
+concurrency: auto-update
+jobs:
+  update:
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: panel-reading
+          fetch-depth: 0
+      - name: Look for a new Mihon release
+        id: mix
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          UPSTREAM: https://github.com/mihonapp/mihon.git
+        run: |
+          git config user.name "github-actions"
+          git config user.email "github-actions@users.noreply.github.com"
+          git fetch --no-tags "$UPSTREAM" main:refs/remotes/upstream/main 'refs/tags/v*:refs/tags/upstream/v*'
+          TAG=$(git tag -l 'upstream/v*' | sed 's#^upstream/##' | grep -E '^v[0-9]+(\.[0-9]+)+$' | sort -V | tail -1)
+          BASE=$(git merge-base HEAD refs/remotes/upstream/main)
+          VERSION=${TAG#v}
+          NEWER=yes
+          # Newer means a higher version number than the Mihon code you already have
+          HAVE=$(git show "$BASE:app/build.gradle.kts" | sed -n 's/.*versionName = "\([^"]*\)".*/\1/p' | head -1)
+          if [ "$(printf '%s\n%s\n' "$HAVE" "$VERSION" | sort -V | tail -1)" = "$HAVE" ]; then NEWER=no; fi
+          echo "You have Mihon $HAVE code. Latest release is $VERSION. Newer: $NEWER"
+          # The daily check only publishes a new Mihon release. Running it by hand always publishes.
+          if [ "$GITHUB_EVENT_NAME" = schedule ]; then
+            if [ "$NEWER" = no ] || gh release list --limit 200 --json name -q '.[].name' | grep -qF "(based on Mihon $VERSION)"; then
+              echo "Nothing new."
+              exit 0
+            fi
+          fi
+          if [ "$NEWER" = yes ]; then
+            # Everything you changed, placed on top of the new release
+            git diff --binary --full-index "$BASE" HEAD -- . ':(exclude).github' > /tmp/mine.patch
+            git checkout -qf --detach "upstream/$TAG"
+            git apply --3way --index /tmp/mine.patch
+          else
+            VERSION=$(sed -n 's/.*versionName = "\([^"]*\)".*/\1/p' app/build.gradle.kts | head -1)
+          fi
+          LAST=$(gh release list --limit 200 --json tagName -q '.[].tagName' | sed -n 's/^sotatsu-v//p' | sort -n | tail -1)
+          echo "number=$(( ${LAST:-0} + 1 ))" >> "$GITHUB_OUTPUT"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+      - name: Point the update popup at your releases
+        if: steps.mix.outputs.version
+        shell: python
+        env:
+          N: ${{ steps.mix.outputs.number }}
+        run: |
+          import os, pathlib
+          p = pathlib.Path('app/src/main/java/eu/kanade/tachiyomi/data/updater/AppUpdateChecker.kt')
+          s = p.read_text()
+
+          def sub(old, new):
+              global s
+              assert s.count(old) == 1, old
+              s = s.replace(old, new)
+
+          # Look for updates in your repository, and compare Sotatsu version numbers
+          sub('                    isNightlyBuildType,\n                    BuildConfig.COMMIT_COUNT.toInt(),\n',
+              '                    true,\n                    SOTATSU_VERSION,\n')
+          a = s.index('val GITHUB_REPO: String by lazy {')
+          b = s.index('val RELEASE_URL')
+          s = s[:a] + f'''const val SOTATSU_VERSION = {int(os.environ['N'])}
+
+          const val GITHUB_REPO = "{os.environ['GITHUB_REPOSITORY']}"
+
+          val RELEASE_TAG = "sotatsu-v$SOTATSU_VERSION"
+
+          ''' + s[b:]
+          p.write_text(s)
+
+          # Sotatsu's own app ID, so it never clashes with Mihon
+          g = pathlib.Path('app/build.gradle.kts')
+          t = g.read_text()
+          assert t.count('applicationId = "app.mihon"') == 1
+          g.write_text(t.replace('applicationId = "app.mihon"', 'applicationId = "io.github.vvsriramchandu.sotatsu"'))
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880
+        if: steps.mix.outputs.version
+        with:
+          java-version-file: .github/.java-version
+          distribution: temurin
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb
+        if: steps.mix.outputs.version
+      - if: steps.mix.outputs.version
+        run: ./gradlew assembleRelease -Penable-updater=true
+      - name: Sign and publish
+        if: steps.mix.outputs.version
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          MIHON: ${{ steps.mix.outputs.version }}
+          N: ${{ steps.mix.outputs.number }}
+          SIGNING_KEY: ${{ secrets.SIGNING_KEY }}
+          SIGNING_PASSWORD: ${{ secrets.SIGNING_PASSWORD }}
+        run: |
+          if [ -z "$SIGNING_KEY" ] || [ -z "$SIGNING_PASSWORD" ]; then
+            echo "::error::Add the SIGNING_KEY and SIGNING_PASSWORD secrets first."
+            exit 1
+          fi
+          printf '%s' "$SIGNING_KEY" | tr -d '[:space:]' | base64 -d > /tmp/key.p12
+          SIGNER=$(ls "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)
+          OUT=app/build/outputs/apk/release
+          NAME="Sotatsu-v$N-mihon-$MIHON"
+          "$SIGNER" sign --ks /tmp/key.p12 --ks-pass env:SIGNING_PASSWORD --out "$NAME.apk" $OUT/*universal*.apk
+          "$SIGNER" sign --ks /tmp/key.p12 --ks-pass env:SIGNING_PASSWORD --out "$NAME-arm64-v8a.apk" $OUT/*arm64-v8a*.apk
+          rm /tmp/key.p12
+          gh release create "sotatsu-v$N" "$NAME-arm64-v8a.apk" "$NAME.apk" --latest --title "Sotatsu v$N (based on Mihon $MIHON)" --notes "Mihon $MIHON with panel-by-panel reading. Most phones: download the arm64-v8a file."
