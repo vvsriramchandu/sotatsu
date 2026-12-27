@@ -1,6 +1,8 @@
 package eu.kanade.tachiyomi.ui.reader.viewer
 
 import android.content.Context
+import android.graphics.Canvas
+import android.graphics.Color
 import android.graphics.ColorFilter
 import android.graphics.Paint
 import android.graphics.PointF
@@ -12,6 +14,7 @@ import android.util.AttributeSet
 import android.view.GestureDetector
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewTreeObserver
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.widget.FrameLayout
@@ -123,12 +126,69 @@ open class ReaderPageImageView @JvmOverloads constructor(
     }
 
     private var isPanelZoomed = false
+    private var panelMask: PanelMask? = null
+
+    /** Blacks out everything but [area] (0..1 image coordinates), following the zoom. */
+    private fun setMask(area: RectF?) {
+        if (area == null && panelMask == null) return
+        val mask = panelMask ?: PanelMask(context).also {
+            panelMask = it
+            addView(it, MATCH_PARENT, MATCH_PARENT)
+        }
+        mask.bringToFront()
+        mask.area = area
+        mask.invalidate()
+    }
+
+    private inner class PanelMask(context: Context) : View(context), ViewTreeObserver.OnPreDrawListener {
+        var area: RectF? = null
+        private val paint = Paint().apply { color = Color.BLACK }
+        private val drawn = RectF()
+
+        override fun onAttachedToWindow() {
+            super.onAttachedToWindow()
+            viewTreeObserver.addOnPreDrawListener(this)
+        }
+
+        override fun onDetachedFromWindow() {
+            viewTreeObserver.removeOnPreDrawListener(this)
+            super.onDetachedFromWindow()
+        }
+
+        // Redraws only when the picture underneath has moved
+        override fun onPreDraw(): Boolean {
+            val now = onScreen()
+            if (now != null && now != drawn) invalidate()
+            return true
+        }
+
+        private fun onScreen(): RectF? {
+            val shown = area ?: return null
+            val image = pageView as? SubsamplingScaleImageView ?: return null
+            if (!image.isReady) return null
+            val start = image.sourceToViewCoord(shown.left * image.sWidth, shown.top * image.sHeight) ?: return null
+            val end = image.sourceToViewCoord(shown.right * image.sWidth, shown.bottom * image.sHeight)
+                ?: return null
+            return RectF(start.x, start.y, end.x, end.y)
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            val hole = onScreen() ?: return
+            drawn.set(hole)
+            val right = width.toFloat()
+            val bottom = height.toFloat()
+            canvas.drawRect(0f, 0f, right, hole.top, paint)
+            canvas.drawRect(0f, hole.bottom, right, bottom, paint)
+            canvas.drawRect(0f, hole.top, hole.left, hole.bottom, paint)
+            canvas.drawRect(hole.right, hole.top, right, hole.bottom, paint)
+        }
+    }
 
     /**
      * Animates to [panel], given in 0..1 image coordinates, or back to the whole page when null.
      * Returns false if the image can't be zoomed (not ready yet, or animated).
      */
-    fun showPanel(panel: RectF?, duration: Int): Boolean {
+    fun showPanel(panel: RectF?, duration: Int, mask: RectF? = null): Boolean {
         val view = pageView as? SubsamplingScaleImageView ?: return false
         if (!view.isReady) return false
 
@@ -148,6 +208,7 @@ open class ReaderPageImageView @JvmOverloads constructor(
 
         val time = duration.getSystemScaledDuration()
         isPanelZoomed = panel != null
+        setMask(mask)
         if (panel != null) {
             // Lets a panel at the edge of the page sit in the middle of the screen
             view.setPanLimit(SubsamplingScaleImageView.PAN_LIMIT_CENTER)
@@ -273,6 +334,7 @@ open class ReaderPageImageView @JvmOverloads constructor(
     }
 
     fun setImage(drawable: Drawable, config: Config) {
+        setMask(null)
         this.config = config
         if (drawable is Animatable) {
             prepareAnimatedImageView()
@@ -284,6 +346,7 @@ open class ReaderPageImageView @JvmOverloads constructor(
     }
 
     fun setImage(source: BufferedSource, isAnimated: Boolean, config: Config) {
+        setMask(null)
         this.config = config
         if (isAnimated) {
             prepareAnimatedImageView()
@@ -298,6 +361,7 @@ open class ReaderPageImageView @JvmOverloads constructor(
     }
 
     fun recycle() {
+        setMask(null)
         stripRequest?.dispose()
         stripRequest = null
         pageView?.let {

@@ -20,6 +20,7 @@ data class PagedSettings(
         val cropBorders: Boolean,
         val landscapeZoom: Boolean,
         val panelByPanel: Boolean,
+        val panelMask: Boolean,
         val panelFullBefore: Boolean,
         val panelFullAfter: Boolean,
     )

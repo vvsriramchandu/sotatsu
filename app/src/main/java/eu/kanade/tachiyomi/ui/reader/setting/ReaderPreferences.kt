@@ -100,6 +100,8 @@ class ReaderPreferences(
 
     val panelFullAfter: Preference<Boolean> = preferenceStore.getBoolean("panel_full_after", false)
 
+    val panelMask: Preference<Boolean> = preferenceStore.getBoolean("panel_mask", true)
+
     val landscapeZoom: Preference<Boolean> = preferenceStore.getBoolean("landscape_zoom", true)
 
     val cropBordersWebtoon: Preference<Boolean> = preferenceStore.getBoolean("crop_borders_webtoon", false)
