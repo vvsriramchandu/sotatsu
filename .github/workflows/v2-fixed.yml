@@ -1,0 +1,98 @@
+name: Back to v2 without repeats
+on: workflow_dispatch
+permissions:
+  contents: write
+  actions: write
+jobs:
+  fix:
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: panel-reading
+          fetch-depth: 0
+      - name: Go back to the v2 app code
+        run: |
+          BAD=$(git log --grep='^No repeated gap zoom' --format=%H | tail -1)
+          test -n "$BAD"
+          git checkout "$BAD~1" -- app i18n
+      - name: Change the code
+        shell: python
+        run: |
+          import pathlib
+          V = 'app/src/main/java/eu/kanade/tachiyomi/ui/reader/viewer/'
+
+          def sub(f, old, new):
+              p = pathlib.Path(V + f)
+              s = p.read_text()
+              assert s.count(old) == 1, (f, old, s.count(old))
+              p.write_text(s.replace(old, new))
+
+          # Mark the areas that are not real panels
+          D = 'panel/PanelDetector.kt'
+          s = pathlib.Path(V + D).read_text()
+          assert s.count('found += RectF(0f, covered, 1f, ') == 2
+          s = s.replace('found += RectF(0f, covered, 1f, ', 'found += GapArea(0f, covered, 1f, ')
+          pathlib.Path(V + D).write_text(s.rstrip() + '\n\n/** Part of the page between panels, without a box of its own. */\nclass GapArea(left: Float, top: Float, right: Float, bottom: Float) : RectF(left, top, right, bottom)\n')
+
+          # Panels come first: an area without a box is left out if the panel views already show it
+          I = 'ReaderPageImageView.kt'
+          sub(I, '''        if (!view.isReady) return emptyList()
+
+                  return panels.flatMap { panel ->''', '''        if (!view.isReady) return emptyList()
+
+                  fun isBackdrop(area: RectF) = area is eu.kanade.tachiyomi.ui.reader.viewer.panel.GapArea ||
+                      panels.count {
+                          it !== area && it.width() >= 0.6f && it.width() * it.height() < area.width() * area.height() &&
+                              area.contains(it.centerX(), it.centerY())
+                      } >= 2
+
+                  val boxed = panels.filterNot(::isBackdrop)
+                  val windows = split(view, boxed, rtl).map { rowsOnScreen(view, it) }
+                  val kept = panels.filterNot { area ->
+                      isBackdrop(area) && isAlreadySeen(area, boxed, windows)
+                  }
+                  return split(view, kept, rtl)
+              }
+
+              /** The part of the page height that is on screen while [step] is zoomed. */
+              private fun rowsOnScreen(view: SubsamplingScaleImageView, step: RectF): ClosedFloatingPointRange<Float> {
+                  val fit = minOf(
+                      view.width / (step.width() * view.sWidth),
+                      view.height / (step.height() * view.sHeight),
+                  )
+                  val scale = (fit * PANEL_MARGIN).coerceIn(view.minScale, maxOf(view.minScale, view.maxScale))
+                  val half = view.height / scale / view.sHeight / 2
+                  return (step.centerY() - half)..(step.centerY() + half)
+              }
+
+              private fun isAlreadySeen(
+                  area: RectF,
+                  boxed: List<RectF>,
+                  windows: List<ClosedFloatingPointRange<Float>>,
+              ): Boolean {
+                  val rows = (0 until 100).map { area.top + area.height() * (it + 0.5f) / 100 }
+                  // Rows that belong to a wide panel are read with that panel
+                  val loose = rows.filterNot { y -> boxed.any { it.width() >= 0.6f && y >= it.top && y <= it.bottom } }
+                  return loose.count { y -> windows.any { y in it } } >= loose.size * 0.95f
+              }
+
+              private fun split(view: SubsamplingScaleImageView, panels: List<RectF>, rtl: Boolean): List<RectF> {
+                  return panels.flatMap { panel ->''')
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880
+        with:
+          java-version-file: .github/.java-version
+          distribution: temurin
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb
+      - run: ./gradlew :app:compileDebugKotlin
+      - name: Save it and publish the update
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          git config user.name "github-actions"
+          git config user.email "github-actions@users.noreply.github.com"
+          git add app/src/main/java i18n
+          git commit -m "Restore v2 zoom and prefer panels over unboxed areas"
+          git push origin panel-reading
+          gh workflow run publish.yml --ref main
