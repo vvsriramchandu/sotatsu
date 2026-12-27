@@ -1,0 +1,133 @@
+name: Update raxw v4
+on: workflow_dispatch
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: panel-reading
+      - name: Change the code
+        shell: python
+        run: |
+          import pathlib
+          V = 'app/src/main/java/eu/kanade/tachiyomi/ui/reader/viewer/'
+
+          def sub(f, old, new):
+              p = pathlib.Path(V + f)
+              s = p.read_text()
+              assert s.count(old) == 1, (f, old, s.count(old))
+              p.write_text(s.replace(old, new))
+
+          # The page on screen is analysed before the pages preloaded around it
+          D = 'panel/PanelDetector.kt'
+          sub(D, '''    // One page at a time, so the model's memory use stays bounded
+              private val dispatcher = Dispatchers.Default.limitedParallelism(1)
+          ''', '''    // One page at a time, so the model's memory use stays bounded
+              private val lock = Mutex()
+              private val waiting = ConcurrentHashMap.newKeySet<() -> Boolean>()
+          ''')
+          sub(D, '''    suspend fun detect(context: Context, image: ByteArray, rtl: Boolean): List<RectF> = withContext(dispatcher) {''', '''    suspend fun detect(context: Context, image: ByteArray, rtl: Boolean, isOnScreen: () -> Boolean): List<RectF> {
+                  waiting.add(isOnScreen)
+                  try {
+                      while (true) {
+                          lock.lock()
+                          if (isOnScreen() || waiting.none { it() }) break
+                          lock.unlock()
+                          delay(50)
+                      }
+                      try {
+                          return analyse(context, image, rtl)
+                      } finally {
+                          lock.unlock()
+                      }
+                  } finally {
+                      waiting.remove(isOnScreen)
+                  }
+              }
+
+              private suspend fun analyse(context: Context, image: ByteArray, rtl: Boolean): List<RectF> = withContext(Dispatchers.Default) {''')
+          sub(D, 'import kotlinx.coroutines.Dispatchers\n', 'import kotlinx.coroutines.Dispatchers\nimport kotlinx.coroutines.delay\n')
+          sub(D, 'import kotlinx.coroutines.ensureActive\n', 'import kotlinx.coroutines.ensureActive\nimport kotlinx.coroutines.sync.Mutex\n')
+          sub(D, 'import java.nio.ByteOrder\n', 'import java.nio.ByteOrder\nimport java.util.concurrent.ConcurrentHashMap\n')
+
+          sub('pager/PagerViewer.kt', '    private fun getPageHolder(page: ReaderPage): PagerPageHolder? =', '''    fun isOnScreen(page: ReaderPage): Boolean = tracker.currentPage == page
+
+              private fun getPageHolder(page: ReaderPage): PagerPageHolder? =''')
+
+          # A tap made before the panels are found is remembered instead of turning the page
+          H = 'pager/PagerPageHolder.kt'
+          sub(H, '''    private var arrivedBackward = false
+          ''', '''    private var arrivedBackward = false
+
+              private var detectionDone = false
+              private var tapWaiting = false
+          ''')
+          sub(H, '''                panels = emptyList()
+                          panelIndex = -1
+          ''', '''                panels = emptyList()
+                          panelIndex = -1
+                          detectionDone = panelBytes == null
+          ''')
+          sub(H, '''                panels = PanelDetector.detect(context.applicationContext, image, viewer is R2LPagerViewer)
+                          placePanel()
+          ''', '''                panels = PanelDetector.detect(context.applicationContext, image, viewer is R2LPagerViewer) {
+                              viewer.isOnScreen(item)
+                          }
+                          detectionDone = true
+                          placePanel()
+          ''')
+          sub(H, '''                // Without panels the page simply turns as usual
+          ''', '''                // Without panels the page simply turns as usual
+                          detectionDone = true
+          ''')
+          sub(H, '''        if (showPanel(views[index], 1)) panelIndex = index
+          ''', '''        if (!showPanel(views[index], 1)) return
+                  panelIndex = index
+                  if (tapWaiting) {
+                      tapWaiting = false
+                      // Showing the first panel already answers the tap; from the whole page, move on once
+                      if (views[index] == null) stepPanel(!arrivedBackward)
+                  }
+          ''')
+          sub(H, '''        val views = panelViews()
+                  if (panelIndex == -1 || views.isEmpty()) return false
+          ''', '''        val views = panelViews()
+                  if (panelIndex == -1 || views.isEmpty()) {
+                      // Still loading or looking for panels: wait here if the tap leads further into this page
+                      val stillWorking = !detectionDone || (panels.isNotEmpty() && panelIndex == -1)
+                      if (viewer.paged.page.panelByPanel && stillWorking && forward != arrivedBackward) {
+                          tapWaiting = true
+                          return true
+                      }
+                      return false
+                  }
+          ''')
+          sub(H, '''        arrivedBackward = !forward
+                  panelIndex = -1
+          ''', '''        arrivedBackward = !forward
+                  panelIndex = -1
+                  tapWaiting = false
+          ''')
+          sub(H, '''    private fun setError(error: Throwable?) {
+          ''', '''    private fun setError(error: Throwable?) {
+                  detectionDone = true
+          ''')
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880
+        with:
+          java-version-file: .github/.java-version
+          distribution: temurin
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb
+      - run: ./gradlew assembleDebug
+      - name: Save the code and publish the APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git config user.name "github-actions"
+          git config user.email "github-actions@users.noreply.github.com"
+          git commit -m "Fix panel zoom after jumping to a page" app/src/main/java
+          git push origin panel-reading
+          cp app/build/outputs/apk/debug/*arm64-v8a*.apk raxw-v4.apk
+          gh release upload panel raxw-v4.apk --clobber
