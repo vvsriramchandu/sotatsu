@@ -241,23 +241,12 @@ class PagerPageHolder(
         return before + steps + after
     }
 
-    /** The whole panel that a view belongs to, so that its neighbours are hidden. */
-    private fun maskFor(view: RectF?): RectF? {
-        if (view == null || !viewer.paged.page.panelMask) return null
-        val panel = panels
-            .filter { it.contains(view.centerX(), view.centerY()) }
-            .minByOrNull { it.width() * it.height() }
-            ?: view
-        // A little room, so that borders and lettering are not clipped
-        return RectF(panel.left - 0.008f, panel.top - 0.006f, panel.right + 0.008f, panel.bottom + 0.006f)
-    }
-
     private fun placePanel() {
         if (panelIndex != -1) return
         val views = panelViews()
         if (views.isEmpty()) return
         val index = if (arrivedBackward) views.lastIndex else 0
-        if (!showPanel(views[index], 1, maskFor(views[index]))) return
+        if (!showPanel(views[index], 1)) return
         panelIndex = index
         if (tapWaiting) {
             tapWaiting = false
@@ -282,7 +271,7 @@ class PagerPageHolder(
         }
         val next = panelIndex + if (forward) 1 else -1
         if (next !in views.indices) return false
-        if (!showPanel(views[next], PANEL_TRANSITION_MS, maskFor(views[next]))) return false
+        if (!showPanel(views[next], PANEL_TRANSITION_MS)) return false
         panelIndex = next
         return true
     }

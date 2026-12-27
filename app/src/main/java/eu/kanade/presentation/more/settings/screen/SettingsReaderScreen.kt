@@ -265,10 +265,6 @@ data object SettingsReaderScreen : SearchableSettings {
                     title = stringResource(MR.strings.pref_panel_by_panel),
                 ),
                 Preference.PreferenceItem.SwitchPreference(
-                    preference = readerPreferences.panelMask,
-                    title = stringResource(MR.strings.pref_panel_mask),
-                ),
-                Preference.PreferenceItem.SwitchPreference(
                     preference = readerPreferences.panelFullBefore,
                     title = stringResource(MR.strings.pref_panel_full_before),
                 ),

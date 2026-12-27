@@ -100,10 +100,10 @@ object PanelDetector {
         val found = mutableListOf<RectF>()
         var covered = 0f
         for (panel in panels.sortedBy { it.top }) {
-            if (panel.top - covered >= 0.25f) found += RectF(0f, covered, 1f, panel.top)
+            if (panel.top - covered >= 0.25f) found += GapArea(0f, covered, 1f, panel.top)
             covered = maxOf(covered, panel.bottom)
         }
-        if (1f - covered >= 0.25f) found += RectF(0f, covered, 1f, 1f)
+        if (1f - covered >= 0.25f) found += GapArea(0f, covered, 1f, 1f)
         return found
     }
 
@@ -164,3 +164,5 @@ object PanelDetector {
     }
 }
 
+/** Part of the page between panels, without a box of its own. */
+class GapArea(left: Float, top: Float, right: Float, bottom: Float) : RectF(left, top, right, bottom)
