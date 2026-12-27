@@ -1,0 +1,159 @@
+name: Hide outside panel
+on: workflow_dispatch
+permissions:
+  contents: write
+  actions: write
+jobs:
+  fix:
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: panel-reading
+          fetch-depth: 0
+      - name: Undo the faulty zoom change if it is still there
+        run: |
+          git config user.name "github-actions"
+          git config user.email "github-actions@users.noreply.github.com"
+          BAD=$(git log --grep='^No repeated gap zoom' -n 1 --format=%H)
+          if [ -n "$BAD" ] && [ -z "$(git log --grep='^Revert "No repeated gap zoom' -n 1)" ]; then
+            git revert --no-edit "$BAD"
+          fi
+      - name: Change the code
+        shell: python
+        run: |
+          import pathlib
+          J = 'app/src/main/java/eu/kanade/'
+          S = J + 'tachiyomi/ui/reader/'
+          V = S + 'viewer/'
+
+          def sub(f, old, new):
+              p = pathlib.Path(f)
+              s = p.read_text()
+              assert s.count(old) == 1, (f, old, s.count(old))
+              p.write_text(s.replace(old, new))
+
+          I = V + 'ReaderPageImageView.kt'
+          sub(I, 'import android.graphics.ColorFilter\n', 'import android.graphics.Canvas\nimport android.graphics.Color\nimport android.graphics.ColorFilter\n')
+          sub(I, 'import android.view.View\n', 'import android.view.View\nimport android.view.ViewTreeObserver\n')
+          sub(I, '    private var isPanelZoomed = false\n', '''    private var isPanelZoomed = false
+              private var panelMask: PanelMask? = null
+
+              /** Blacks out everything but [area] (0..1 image coordinates), following the zoom. */
+              private fun setMask(area: RectF?) {
+                  if (area == null && panelMask == null) return
+                  val mask = panelMask ?: PanelMask(context).also {
+                      panelMask = it
+                      addView(it, MATCH_PARENT, MATCH_PARENT)
+                  }
+                  mask.bringToFront()
+                  mask.area = area
+                  mask.invalidate()
+              }
+
+              private inner class PanelMask(context: Context) : View(context), ViewTreeObserver.OnPreDrawListener {
+                  var area: RectF? = null
+                  private val paint = Paint().apply { color = Color.BLACK }
+                  private val drawn = RectF()
+
+                  override fun onAttachedToWindow() {
+                      super.onAttachedToWindow()
+                      viewTreeObserver.addOnPreDrawListener(this)
+                  }
+
+                  override fun onDetachedFromWindow() {
+                      viewTreeObserver.removeOnPreDrawListener(this)
+                      super.onDetachedFromWindow()
+                  }
+
+                  // Redraws only when the picture underneath has moved
+                  override fun onPreDraw(): Boolean {
+                      val now = onScreen()
+                      if (now != null && now != drawn) invalidate()
+                      return true
+                  }
+
+                  private fun onScreen(): RectF? {
+                      val shown = area ?: return null
+                      val image = pageView as? SubsamplingScaleImageView ?: return null
+                      if (!image.isReady) return null
+                      val start = image.sourceToViewCoord(shown.left * image.sWidth, shown.top * image.sHeight) ?: return null
+                      val end = image.sourceToViewCoord(shown.right * image.sWidth, shown.bottom * image.sHeight)
+                          ?: return null
+                      return RectF(start.x, start.y, end.x, end.y)
+                  }
+
+                  override fun onDraw(canvas: Canvas) {
+                      val hole = onScreen() ?: return
+                      drawn.set(hole)
+                      val right = width.toFloat()
+                      val bottom = height.toFloat()
+                      canvas.drawRect(0f, 0f, right, hole.top, paint)
+                      canvas.drawRect(0f, hole.bottom, right, bottom, paint)
+                      canvas.drawRect(0f, hole.top, hole.left, hole.bottom, paint)
+                      canvas.drawRect(hole.right, hole.top, right, hole.bottom, paint)
+                  }
+              }
+          ''')
+          sub(I, '    fun showPanel(panel: RectF?, duration: Int): Boolean {\n', '    fun showPanel(panel: RectF?, duration: Int, mask: RectF? = null): Boolean {\n')
+          sub(I, '        isPanelZoomed = panel != null\n', '        isPanelZoomed = panel != null\n        setMask(mask)\n')
+          for head in ['    fun setImage(drawable: Drawable, config: Config) {\n', '    fun setImage(source: BufferedSource, isAnimated: Boolean, config: Config) {\n', '    fun recycle() {\n']:
+              sub(I, head, head + '        setMask(null)\n')
+
+          H = V + 'pager/PagerPageHolder.kt'
+          sub(H, 'if (!showPanel(views[index], 1)) return', 'if (!showPanel(views[index], 1, maskFor(views[index]))) return')
+          sub(H, 'if (!showPanel(views[next], PANEL_TRANSITION_MS)) return false', 'if (!showPanel(views[next], PANEL_TRANSITION_MS, maskFor(views[next]))) return false')
+          sub(H, '    private fun placePanel() {\n', '''    /** The whole panel that a view belongs to, so that its neighbours are hidden. */
+              private fun maskFor(view: RectF?): RectF? {
+                  if (view == null || !viewer.paged.page.panelMask) return null
+                  val panel = panels
+                      .filter { it.contains(view.centerX(), view.centerY()) }
+                      .minByOrNull { it.width() * it.height() }
+                      ?: view
+                  // A little room, so that borders and lettering are not clipped
+                  return RectF(panel.left - 0.008f, panel.top - 0.006f, panel.right + 0.008f, panel.bottom + 0.006f)
+              }
+
+              private fun placePanel() {
+          ''')
+
+          # A switch for it, on by default
+          sub(V + 'PagedSettings.kt', '        val panelByPanel: Boolean,\n', '        val panelByPanel: Boolean,\n        val panelMask: Boolean,\n')
+          M = S + 'setting/ReaderSettingsViewModel.kt'
+          sub(M, '        preferences.panelByPanel,\n', '        preferences.panelByPanel,\n        preferences.panelMask,\n')
+          sub(M, 'panelByPanel = panelByPanel.get(),\n', 'panelByPanel = panelByPanel.get(),\n                panelMask = panelMask.get(),\n')
+          sub(S + 'setting/ReaderPreferences.kt', '    val landscapeZoom: Preference<Boolean>', '    val panelMask: Preference<Boolean> = preferenceStore.getBoolean("panel_mask", true)\n\n    val landscapeZoom: Preference<Boolean>')
+          sub(J + 'presentation/reader/settings/ReadingModePage.kt', '''        pref = viewModel.preferences.panelByPanel,
+              )
+          ''', '''        pref = viewModel.preferences.panelByPanel,
+              )
+
+              CheckboxItem(
+                  label = stringResource(MR.strings.pref_panel_mask),
+                  pref = viewModel.preferences.panelMask,
+              )
+          ''')
+          sub(J + 'presentation/more/settings/screen/SettingsReaderScreen.kt', '''                    title = stringResource(MR.strings.pref_panel_by_panel),
+                          ),
+          ''', '''                    title = stringResource(MR.strings.pref_panel_by_panel),
+                          ),
+                          Preference.PreferenceItem.SwitchPreference(
+                              preference = readerPreferences.panelMask,
+                              title = stringResource(MR.strings.pref_panel_mask),
+                          ),
+          ''')
+          sub('i18n/src/commonMain/moko-resources/base/strings.xml', '    <string name="pref_navigate_pan">', '    <string name="pref_panel_mask">Hide everything outside the panel</string>\n    <string name="pref_navigate_pan">')
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880
+        with:
+          java-version-file: .github/.java-version
+          distribution: temurin
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb
+      - run: ./gradlew :app:compileDebugKotlin
+      - name: Save it and publish the update
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          git commit -m "Hide everything outside the current panel" app/src/main/java i18n
+          git push origin panel-reading
+          gh workflow run publish.yml --ref main
