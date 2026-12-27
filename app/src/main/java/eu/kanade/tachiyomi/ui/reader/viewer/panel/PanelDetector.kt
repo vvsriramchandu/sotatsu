@@ -70,6 +70,7 @@ object PanelDetector {
             ?: return@withContext emptyList()
 
         val spread = width.toFloat() / height > 1.15f
+        val text = textBlock(bitmap)
         val found = mutableListOf<RectF>()
         try {
             // The model learned single pages, so a double page is analysed half by half
@@ -89,21 +90,68 @@ object PanelDetector {
 
         val panels = if (spread) PanelOrder.mergeAcrossFold(found) else found
         // Art without boxes is read too: the whole page, or the large areas between panels
-        if (panels.isEmpty()) {
+        if (text != null && panels.none { it.width() * it.height() >= 0.08f }) {
+            listOf(text)
+        } else if (panels.isEmpty()) {
             listOf(RectF(0f, 0f, 1f, 1f))
         } else {
             PanelOrder.sort(panels + gaps(panels), spread, rtl)
         }
     }
 
+    /** The text of a plain white or black page, or null if the page has art. */
+    private fun textBlock(bitmap: Bitmap): TextBlock? {
+        val width = 240
+        val height = (width.toLong() * bitmap.height / bitmap.width).toInt().coerceIn(1, 1200)
+        val small = Bitmap.createScaledBitmap(bitmap, width, height, true)
+        val pixels = IntArray(width * height)
+        small.getPixels(pixels, 0, width, 0, 0, width, height)
+        if (small !== bitmap) small.recycle()
+
+        val light = IntArray(pixels.size) {
+            val p = pixels[it]
+            (((p shr 16) and 0xFF) * 3 + ((p shr 8) and 0xFF) * 6 + (p and 0xFF)) / 10
+        }
+        val border = IntArray(width) { light[it] } + IntArray(width) { light[light.size - 1 - it] }
+        border.sort()
+        val background = border[border.size / 2]
+        if (background in 31..224) return null
+
+        var left = width
+        var top = height
+        var right = -1
+        var bottom = -1
+        var marks = 0
+        for (i in light.indices) {
+            if (kotlin.math.abs(light[i] - background) <= 30) continue
+            marks++
+            val x = i % width
+            val y = i / width
+            // Specks and scan edges at the very border are not text
+            if (x < 5 || x >= width - 5 || y < 5 || y >= height - 5) continue
+            left = minOf(left, x)
+            top = minOf(top, y)
+            right = maxOf(right, x)
+            bottom = maxOf(bottom, y)
+        }
+        if (right < 0 || marks > light.size * 0.12f) return null
+
+        // A margin around the text, and a limit on how far a few words are enlarged
+        val blockWidth = ((right - left + 1f) / width + 0.08f).coerceIn(0.5f, 1f)
+        val blockHeight = ((bottom - top + 1f) / height + 0.06f).coerceIn(0.2f, 1f)
+        val x = (left + right + 1f) / 2 / width
+        val y = (top + bottom + 1f) / 2 / height
+        return TextBlock(x - blockWidth / 2, y - blockHeight / 2, x + blockWidth / 2, y + blockHeight / 2)
+    }
+
     private fun gaps(panels: List<RectF>): List<RectF> {
         val found = mutableListOf<RectF>()
         var covered = 0f
         for (panel in panels.sortedBy { it.top }) {
-            if (panel.top - covered >= 0.25f) found += RectF(0f, covered, 1f, panel.top)
+            if (panel.top - covered >= if (covered == 0f) 0.35f else 0.6f) found += RectF(0f, covered, 1f, panel.top)
             covered = maxOf(covered, panel.bottom)
         }
-        if (1f - covered >= 0.25f) found += RectF(0f, covered, 1f, 1f)
+        if (1f - covered >= 0.35f) found += RectF(0f, covered, 1f, 1f)
         return found
     }
 
@@ -164,3 +212,5 @@ object PanelDetector {
     }
 }
 
+/** Text to be shown whole, never split. */
+class TextBlock(left: Float, top: Float, right: Float, bottom: Float) : RectF(left, top, right, bottom)
