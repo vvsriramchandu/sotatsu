@@ -1,0 +1,108 @@
+name: Fix zoom overlap and text pages
+on: workflow_dispatch
+permissions:
+  contents: write
+  actions: write
+jobs:
+  fix:
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: panel-reading
+      - name: Change the code
+        shell: python
+        run: |
+          import pathlib
+          V = 'app/src/main/java/eu/kanade/tachiyomi/ui/reader/viewer/'
+
+          def sub(f, old, new):
+              p = pathlib.Path(V + f)
+              s = p.read_text()
+              assert s.count(old) == 1, (f, old, s.count(old))
+              p.write_text(s.replace(old, new))
+
+          D = 'panel/PanelDetector.kt'
+          # Areas between panels are already on screen while those panels are read
+          sub(D, 'if (panel.top - covered >= 0.25f) found', 'if (panel.top - covered >= if (covered == 0f) 0.35f else 0.6f) found')
+          sub(D, 'if (1f - covered >= 0.25f) found', 'if (1f - covered >= 0.35f) found')
+
+          # A plain page with only text is zoomed once, centred on the text
+          sub(D, '        val spread = width.toFloat() / height > 1.15f\n', '''        val spread = width.toFloat() / height > 1.15f
+                  val text = textBlock(bitmap)
+          ''')
+          sub(D, '''        if (panels.isEmpty()) {
+                      listOf(RectF(0f, 0f, 1f, 1f))''', '''        if (text != null && panels.none { it.width() * it.height() >= 0.08f }) {
+                      listOf(text)
+                  } else if (panels.isEmpty()) {
+                      listOf(RectF(0f, 0f, 1f, 1f))''')
+          sub(D, '    private fun gaps(', '''    /** The text of a plain white or black page, or null if the page has art. */
+              private fun textBlock(bitmap: Bitmap): TextBlock? {
+                  val width = 240
+                  val height = (width.toLong() * bitmap.height / bitmap.width).toInt().coerceIn(1, 1200)
+                  val small = Bitmap.createScaledBitmap(bitmap, width, height, true)
+                  val pixels = IntArray(width * height)
+                  small.getPixels(pixels, 0, width, 0, 0, width, height)
+                  if (small !== bitmap) small.recycle()
+
+                  val light = IntArray(pixels.size) {
+                      val p = pixels[it]
+                      (((p shr 16) and 0xFF) * 3 + ((p shr 8) and 0xFF) * 6 + (p and 0xFF)) / 10
+                  }
+                  val border = IntArray(width) { light[it] } + IntArray(width) { light[light.size - 1 - it] }
+                  border.sort()
+                  val background = border[border.size / 2]
+                  if (background in 31..224) return null
+
+                  var left = width
+                  var top = height
+                  var right = -1
+                  var bottom = -1
+                  var marks = 0
+                  for (i in light.indices) {
+                      if (kotlin.math.abs(light[i] - background) <= 30) continue
+                      marks++
+                      val x = i % width
+                      val y = i / width
+                      // Specks and scan edges at the very border are not text
+                      if (x < 5 || x >= width - 5 || y < 5 || y >= height - 5) continue
+                      left = minOf(left, x)
+                      top = minOf(top, y)
+                      right = maxOf(right, x)
+                      bottom = maxOf(bottom, y)
+                  }
+                  if (right < 0 || marks > light.size * 0.12f) return null
+
+                  // A margin around the text, and a limit on how far a few words are enlarged
+                  val blockWidth = ((right - left + 1f) / width + 0.08f).coerceIn(0.5f, 1f)
+                  val blockHeight = ((bottom - top + 1f) / height + 0.06f).coerceIn(0.2f, 1f)
+                  val x = (left + right + 1f) / 2 / width
+                  val y = (top + bottom + 1f) / 2 / height
+                  return TextBlock(x - blockWidth / 2, y - blockHeight / 2, x + blockWidth / 2, y + blockHeight / 2)
+              }
+
+              private fun gaps(''')
+          p = pathlib.Path(V + D)
+          p.write_text(p.read_text().rstrip() + '\n\n/** Text to be shown whole, never split. */\nclass TextBlock(left: Float, top: Float, right: Float, bottom: Float) : RectF(left, top, right, bottom)\n')
+
+          I = 'ReaderPageImageView.kt'
+          sub(I, '''            when {
+                          // Tall art''', '''            when {
+                          panel is eu.kanade.tachiyomi.ui.reader.viewer.panel.TextBlock -> listOf(panel)
+                          // Tall art''')
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880
+        with:
+          java-version-file: .github/.java-version
+          distribution: temurin
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb
+      - run: ./gradlew :app:compileDebugKotlin
+      - name: Save it and publish the update
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          git config user.name "github-actions"
+          git config user.email "github-actions@users.noreply.github.com"
+          git commit -m "No repeated gap zoom; centre text-only pages" app/src/main/java
+          git push origin panel-reading
+          gh workflow run publish.yml --ref main
